@@ -140,6 +140,13 @@ const FolderCard: React.FC<FolderCardProps> = ({ item, allItems, onNavigate, onO
       tabIndex={0}
       aria-label={item.title}
     >
+        {item.driveId && (
+            <div className="absolute top-3 left-3 text-slate-500" title="Synced with Google Drive">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                    <path d="M5.5 16a3.5 3.5 0 01-.369-6.98 4 4 0 117.753-1.977A4.5 4.5 0 1113.5 16h-8z" />
+                </svg>
+            </div>
+        )}
       <style>{`
         @keyframes fade-in-up {
             from { opacity: 0; transform: translate(-50%, 5px); }
@@ -156,16 +163,6 @@ const FolderCard: React.FC<FolderCardProps> = ({ item, allItems, onNavigate, onO
           </ul>
         </div>
       )}
-
-      {item.driveId && (
-          <div className="absolute top-3 left-3" title="Synced with Google Drive">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-green-400" viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M15.511 7.72a1 1 0 011.056.09l3 3a1 1 0 01-1.554 1.268l-2.22-2.22-1.334 1.026a1 1 0 01-1.226-1.584l2.278-1.75zM4.72 9.444a1 1 0 011.584-1.226l1.026 1.334-2.22-2.22a1 1 0 011.268-1.554l3 3a1 1 0 01.09 1.056L8.13 13.82l-2.01-2.01a1 1 0 011.414-1.414l.6.6 2.01 2.01-3.21 4.172a1 1 0 01-1.584 1.226L2.09 15.13a1 1 0 01-.09-1.056l2.72-6.63z" clipRule="evenodd" />
-                <path d="M10 3a7 7 0 100 14 7 7 0 000-14zM2 10a8 8 0 1116 0 8 8 0 01-16 0z" />
-              </svg>
-          </div>
-      )}
-
 
       <div className="absolute top-3 right-3 flex gap-2">
         <button

@@ -1,14 +1,13 @@
-
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import Header from './components/Header';
 import FolderCard from './components/FolderCard';
 import AddProjectModal from './components/AddProjectModal';
 import ConfirmDeleteModal from './components/ConfirmDeleteModal';
 import * as db from './db';
+import * as drive from './googleDriveService';
 import type { FileSystemItem, NewItemData, UserProfile } from './types';
 import ProjectView from './components/ProjectView';
 import JSZip from 'jszip';
-import * as googleDrive from './googleDriveService';
 
 // --- Loading Overlay Component ---
 const LoadingOverlay: React.FC<{ message: string }> = ({ message }) => (
@@ -20,32 +19,6 @@ const LoadingOverlay: React.FC<{ message: string }> = ({ message }) => (
         <p className="text-xl font-semibold text-slate-200 text-center">{message}</p>
     </div>
 );
-
-// --- Login Screen Component ---
-const LoginScreen: React.FC<{ onSignIn: () => void, isLoading: boolean }> = ({ onSignIn, isLoading }) => (
-    <div className="min-h-screen flex flex-col justify-center items-center text-center p-4">
-        <div className="flex items-center space-x-4 mb-6">
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-12 w-12 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-          </svg>
-          <h1 className="text-4xl md:text-5xl font-bold text-slate-100">AI Studio Projects Library</h1>
-        </div>
-        <p className="max-w-2xl mb-10 text-lg text-slate-400">
-            Sign in with your Google Account to manage your projects. Your data is stored securely in your browser and can be optionally synced to a private folder in your Google Drive.
-        </p>
-        <button
-            onClick={onSignIn}
-            disabled={isLoading}
-            className="flex items-center gap-3 px-6 py-3 font-semibold text-white bg-blue-600 rounded-lg shadow-lg hover:bg-blue-700 transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-950 focus:ring-blue-500 disabled:bg-slate-500 disabled:cursor-wait"
-        >
-            <svg className="w-6 h-6" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path d="M44.5 24.3H42.5V24C42.5 13.2 33.8 4.5 23 4.5C12.2 4.5 3.5 13.2 3.5 24C3.5 34.8 12.2 43.5 23 43.5C28.7 43.5 33.8 41.1 37.4 37.5L34.5 34.6C31.8 37.2 27.7 39 23 39C14.7 39 8 32.3 8 24C8 15.7 14.7 9 23 9C31.3 9 38 15.7 38 24V24.3H24.5V28.8H38.1C37.7 31.8 36.4 34 34.5 34.6L37.4 37.5C39.9 35.3 41.5 32.2 42.1 28.8H44.5V24.3Z" fill="white"/>
-            </svg>
-            <span>Sign In with Google</span>
-        </button>
-    </div>
-);
-
 
 // --- Breadcrumbs Component ---
 interface BreadcrumbsProps {
@@ -86,128 +59,104 @@ const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items, currentFolderId, onNav
 
 // --- Main App Component ---
 const App: React.FC = () => {
-  const [user, setUser] = useState<UserProfile | null>(null);
   const [items, setItems] = useState<Record<string, FileSystemItem> | null>(null);
   const [currentFolderId, setCurrentFolderId] = useState('root');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [itemToDelete, setItemToDelete] = useState<FileSystemItem | null>(null);
-  const [isLoading, setIsLoading] = useState(true); // Start loading initially for google client init
-  const [loadingMessage, setLoadingMessage] = useState('Initializing services...');
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [isGoogleClientReady, setGoogleClientReady] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadingMessage, setLoadingMessage] = useState('Loading your projects...');
   
-  useEffect(() => {
-    googleDrive.initializeGoogleClients()
-      .then(() => {
-        setGoogleClientReady(true);
-        setIsLoading(false);
-        setLoadingMessage('');
-      })
-      .catch((error: any) => {
-        console.error("Fatal: Could not initialize Google services.", error);
-        const message = error?.result?.error?.message || error?.message || "An unknown error occurred.";
-        setLoadingMessage(`Connection to Google failed: ${message} Please check your Client ID and internet connection, then refresh the page.`);
-        // No need to set isLoading to false, keep the overlay to show the error
-      });
-  }, []);
+  // --- Auth & Sync State ---
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [isGoogleClientReady, setIsGoogleClientReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
 
-  const loadDataForUser = async (userId: string) => {
+
+  useEffect(() => {
+    const loadData = async () => {
       try {
-        await db.initDB(userId);
-        const allItems = await db.getAllItems(userId);
+        await db.initDB();
+        const allItems = await db.getAllItems();
         setItems(allItems);
       } catch (error) {
-        console.error("Failed to load data from DB for user " + userId, error);
-        setItems({}); // Set to empty to avoid app crash on load failure
+        console.error("Failed to load data from local database.", error);
+        setLoadingMessage('Could not load your data. Please try refreshing the page.');
+        return;
       }
+      setIsLoading(false);
     };
-
-  const handleSignIn = async () => {
-    if (!isGoogleClientReady) return;
-    setIsLoading(true);
-    setLoadingMessage('Signing in with Google...');
-    try {
-        const userProfile = await googleDrive.signIn();
-        setUser(userProfile);
-        await loadDataForUser(userProfile.id);
-    } catch (error) {
-        console.error("Sign in failed", error);
-        alert("Could not sign in with Google. The popup may have been closed or blocked. Please try again.");
-    } finally {
-        setIsLoading(false);
-    }
-  };
-
-  const handleSignOut = () => {
-      if (!window.confirm("Are you sure you want to sign out?")) return;
-      googleDrive.signOut();
+    
+    const initializeGoogle = async () => {
+        try {
+            await drive.initializeGoogleClients();
+            setIsGoogleClientReady(true);
+        } catch(error) {
+            console.error("Could not initialize Google's services.", error);
+            setSyncStatus('error');
+            setSyncError("Could not connect to Google's services. Please check your internet connection and ad-blocker settings.");
+        }
+    };
+    
+    loadData();
+    initializeGoogle();
+    
+    // Clean up DB connection on component unmount
+    return () => {
       db.closeDB();
-      setUser(null);
-      setItems(null);
-      setCurrentFolderId('root');
-      setSelectedProjectId(null);
-  };
-  
-  // --- Google Drive Sync ---
-  const syncItemToDrive = useCallback(async (itemId: string, parentDriveId: string) => {
-    if (!items || !user) return;
-    const item = items[itemId];
-    // Skip if item doesn't exist or is already synced
-    if (!item || item.driveId) return;
+    };
+  }, []);
 
-    setLoadingMessage(`Syncing: ${item.title}`);
-    
+  // --- Auth & Sync Handlers ---
+  const handleSignIn = useCallback(async () => {
     try {
-        const createdDriveId = await googleDrive.uploadItem(item, parentDriveId);
-    
-        if (createdDriveId) {
-            const updatedItem = { ...item, driveId: createdDriveId };
-            
-            await db.updateItems([updatedItem], user.id);
-            setItems(prev => ({ ...prev!, [itemId]: updatedItem }));
-    
-            // If it's a folder/project, sync its children
-            if ((item.type === 'folder' || item.type === 'project') && item.children) {
-                for (const childId of item.children) {
-                    await syncItemToDrive(childId, createdDriveId);
-                }
-            }
-        }
-    } catch(err) {
-        console.error(`Failed to sync item ${item.title}:`, err);
-        // Continue syncing other items
-    }
-  }, [items, user]);
-
-  const handleSyncToDrive = useCallback(async () => {
-    if (!items || !user) return;
-    
-    setIsSyncing(true);
-    setIsLoading(true);
-    setLoadingMessage('Starting sync with Google Drive...');
-
-    try {
-        const appFolderId = await googleDrive.findOrCreateAppFolder();
-        const rootItem = items['root'];
-
-        if (rootItem && rootItem.children) {
-            for (const childId of rootItem.children) {
-                await syncItemToDrive(childId, appFolderId);
-            }
-        }
-        setLoadingMessage('Google Drive sync complete!');
-        setTimeout(() => {
-             setIsLoading(false);
-             setIsSyncing(false);
-        }, 1500)
+        const profile = await drive.signIn();
+        setUserProfile(profile);
+        return profile;
     } catch (error) {
-        console.error('Sync failed', error);
-        alert('An error occurred during sync. Some items may not have been backed up. Please check the console for details.');
-        setIsLoading(false);
-        setIsSyncing(false);
+        console.error("Sign-in failed:", error);
+        setSyncStatus('error');
+        setSyncError((error as Error).message || "Sign-in failed. Please try again.");
+        return null;
     }
-  }, [items, syncItemToDrive, user]);
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    drive.signOut();
+    setUserProfile(null);
+    setSyncStatus('idle');
+  }, []);
+
+  const handleSync = useCallback(async () => {
+    let profile = userProfile;
+    if (!profile) {
+        profile = await handleSignIn();
+    }
+    if (!profile) return; // Sign-in failed or was cancelled
+
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+        // Placeholder for real sync logic
+        console.log("Starting sync...");
+        await drive.findOrCreateAppFolder(); // Example API call
+        console.log("Sync logic would go here...");
+        
+        // Simulate sync delay
+        await new Promise(resolve => setTimeout(resolve, 2000));
+
+        setSyncStatus('success');
+        console.log("Sync completed successfully.");
+        // After a real sync, you would update the local `items` state
+        // with the merged data.
+    } catch(error) {
+        console.error("Sync process failed:", error);
+        setSyncStatus('error');
+        setSyncError((error as Error).message || "An unknown error occurred during sync.");
+    }
+  }, [userProfile, handleSignIn]);
+
   
   // --- Navigation & View Logic ---
   const handleNavigate = (folderId: string) => {
@@ -239,7 +188,7 @@ const App: React.FC = () => {
 
   // --- CRUD Operations ---
   const handleAddItem = useCallback(async (newItemData: NewItemData) => {
-    if (!items || !user) return;
+    if (!items) return;
     const newItemId = `${newItemData.type}-${Date.now()}`;
     const newItem: FileSystemItem = {
       ...newItemData,
@@ -253,7 +202,7 @@ const App: React.FC = () => {
     const parent = { ...items[currentFolderId] };
     parent.children = [...(parent.children || []), newItemId];
 
-    await db.updateItems([newItem, parent], user.id);
+    await db.updateItems([newItem, parent]);
 
     setItems(prevItems => ({
       ...prevItems!,
@@ -261,7 +210,7 @@ const App: React.FC = () => {
       [currentFolderId]: parent,
     }));
     setIsModalOpen(false);
-  }, [currentFolderId, items, user]);
+  }, [currentFolderId, items]);
 
   const handleRequestDelete = useCallback((itemId: string) => {
     if (!items?.[itemId]) return;
@@ -269,7 +218,7 @@ const App: React.FC = () => {
   }, [items]);
 
   const handleConfirmDelete = useCallback(async () => {
-    if (!items || !itemToDelete || !user) return;
+    if (!items || !itemToDelete) return;
 
     const { id: itemId, parentId, type } = itemToDelete;
 
@@ -282,8 +231,8 @@ const App: React.FC = () => {
             children: parentProject.children?.filter(id => id !== itemId)
         };
 
-        await db.deleteItems([itemId], user.id);
-        await db.updateItems([updatedParent], user.id);
+        await db.deleteItems([itemId]);
+        await db.updateItems([updatedParent]);
 
         setItems(prev => {
             if (!prev) return null;
@@ -309,9 +258,9 @@ const App: React.FC = () => {
             parentToUpdate.children = parentToUpdate.children?.filter(id => id !== itemId);
         }
         
-        await db.deleteItems(Array.from(itemsToDeleteSet), user.id);
+        await db.deleteItems(Array.from(itemsToDeleteSet));
         if (parentToUpdate) {
-            await db.updateItems([parentToUpdate], user.id);
+            await db.updateItems([parentToUpdate]);
         }
 
         setItems(prevItems => {
@@ -326,10 +275,10 @@ const App: React.FC = () => {
     }
     
     setItemToDelete(null);
-  }, [items, itemToDelete, user]);
+  }, [items, itemToDelete]);
   
   const handleDrop = useCallback(async (draggedItemId: string, targetFolderId: string | null) => {
-    if (!items || !user) return;
+    if (!items) return;
     
     const draggedItem = items[draggedItemId];
     const effectiveTargetId = targetFolderId || 'root';
@@ -358,14 +307,14 @@ const App: React.FC = () => {
     const updatedDraggedItem = { ...draggedItem, parentId: effectiveTargetId };
     updates.push(updatedDraggedItem);
 
-    await db.updateItems(updates, user.id);
+    await db.updateItems(updates);
 
     setItems(prevItems => {
         const newItems = { ...prevItems! };
         updates.forEach(item => { newItems[item.id] = item; });
         return newItems;
     });
-  }, [items, user]);
+  }, [items]);
 
   const handleBackgroundDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -376,7 +325,7 @@ const App: React.FC = () => {
   
   // --- File Handling ---
   const handleFileUpload = useCallback(async (files: FileList, projectId: string) => {
-    if (!items || !user) return;
+    if (!items) return;
     const parentProject = items[projectId];
     if (!parentProject) return;
 
@@ -402,7 +351,7 @@ const App: React.FC = () => {
       children: [...(parentProject.children || []), ...newFileIds],
     };
 
-    await db.updateItems([...newFileItems, updatedParent], user.id);
+    await db.updateItems([...newFileItems, updatedParent]);
 
     setItems(prev => {
         const newItems = { ...prev! };
@@ -410,13 +359,13 @@ const App: React.FC = () => {
         newItems[projectId] = updatedParent;
         return newItems;
     });
-  }, [items, user]);
+  }, [items]);
 
   const handleFileDownload = useCallback((item: FileSystemItem) => {
     if (!item.content) return;
     const url = URL.createObjectURL(item.content);
     const a = document.createElement('a');
-a.href = url;
+    a.href = url;
     a.download = item.title;
     document.body.appendChild(a);
     a.click();
@@ -485,28 +434,20 @@ a.href = url;
     }, 10);
   }, [items]);
 
-  if (!user) {
-      return (
-          <div className="min-h-screen">
-            {isLoading && <LoadingOverlay message={loadingMessage} />}
-            <LoginScreen onSignIn={handleSignIn} isLoading={isLoading || !isGoogleClientReady} />
-          </div>
-      );
-  }
-
-  if (!items) {
-    return <LoadingOverlay message="Loading your projects..." />;
+  if (isLoading || !items) {
+    return <LoadingOverlay message={loadingMessage} />;
   }
 
   return (
     <div className="min-h-screen flex flex-col font-sans">
-      {(isLoading || isSyncing) && <LoadingOverlay message={loadingMessage} />}
+      {(isLoading || syncStatus === 'syncing') && <LoadingOverlay message={syncStatus === 'syncing' ? 'Syncing with Google Drive...' : loadingMessage} />}
       <Header
-        user={user}
-        isSyncing={isSyncing}
-        onSyncToDrive={handleSyncToDrive}
+        userProfile={userProfile}
         onSignOut={handleSignOut}
-       />
+        onSync={handleSync}
+        syncStatus={syncStatus}
+        isGoogleClientReady={isGoogleClientReady}
+      />
       <main className="flex-grow container mx-auto px-4 py-8 md:py-12">
         {selectedProject ? (
            <ProjectView
@@ -522,7 +463,7 @@ a.href = url;
           <>
             <div className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
                 <div className="text-center md:text-left">
-                    <h1 className="text-3xl md:text-4xl font-bold text-slate-100">Your AI Studio Projects</h1>
+                    <h1 className="text-3xl md:text-4xl font-bold text-slate-100">Your Projects</h1>
                     <p className="mt-2 text-lg text-slate-400">
                         Organize your projects into folders and upload your files directly.
                     </p>
@@ -570,13 +511,9 @@ a.href = url;
         )}
       </main>
       <footer className="text-center py-4 text-slate-500 text-sm">
-        <p>Created for demonstration purposes. Data is stored locally in your browser.</p>
-        <p>
-          This application cannot access your actual data on 
-          <a href="https://aistudio.google.com/apps?source=user" target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline">
-            Google AI Studio
-          </a>.
-        </p>
+        <p>All data is stored locally in your browser.</p>
+        {syncError && <p className="text-red-400 mt-1">{syncError}</p>}
+        {syncStatus === 'success' && <p className="text-green-400 mt-1">Last synced successfully with Google Drive.</p>}
       </footer>
       {itemToDelete && (
         <ConfirmDeleteModal

@@ -1,11 +1,13 @@
 // Type definitions for Google Identity Services (GIS) and Google API Client (GAPI)
-// These are simplified definitions to satisfy the TypeScript compiler for scripts
-// loaded from <script> tags. For full definitions, consider installing
-// @types/google.accounts and @types/gapi.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 declare namespace google {
     namespace accounts {
+        namespace id {
+            function initialize(config: any): void;
+            function renderButton(parent: HTMLElement, options: any): void;
+            function prompt(notification?: (notification: any) => void): void;
+        }
         namespace oauth2 {
             interface TokenResponse {
                 access_token: string;
@@ -14,7 +16,6 @@ declare namespace google {
 
             interface TokenClient {
                 requestAccessToken: (options?: { prompt?: string }) => void;
-                callback: (response: TokenResponse) => void;
             }
             
             interface TokenClientConfig {
@@ -30,14 +31,13 @@ declare namespace google {
 }
 
 declare namespace gapi {
-    function load(apiName: string, callback: () => void): void;
+    function load(apiName: string, callbackOrConfig: (() => void) | { callback: () => void; onerror?: (reason: any) => void; timeout?: number; ontimeout?: () => void; }): void;
 
     namespace client {
         function init(args: { discoveryDocs: string[], apiKey?: string }): Promise<void>;
         function setToken(token: { access_token: string } | null): void;
         function getToken(): { access_token: string };
 
-        // This is a simplified representation of the Drive API client
         const drive: {
             files: {
                 create(args: { resource: any; fields: string }): Promise<{ result: { id?: string } }>;
@@ -47,193 +47,168 @@ declare namespace gapi {
     }
 }
 
-// Extend the Window interface to inform TypeScript about global variables from external scripts
 declare global {
   interface Window {
     gapi: typeof gapi;
     google: typeof google;
+    tokenClient: google.accounts.oauth2.TokenClient;
   }
 }
 
+import type { UserProfile } from "./types";
 
-import type { FileSystemItem, UserProfile } from "./types";
-
-// The Client ID is hardcoded below as per the user's request.
-// It is strongly recommended to use environment variables for security.
 const CLIENT_ID = '216113637121-aehm3iud6kou1jjnpkfqmo7ai5fgesfn.apps.googleusercontent.com';
-
 const DISCOVERY_DOC = 'https://www.googleapis.com/discovery/v1/apis/drive/v3/rest';
-// Updated to modern OIDC scopes to comply with Google's stricter security policies.
 const SCOPES = 'https://www.googleapis.com/auth/drive.file profile email';
-const APP_FOLDER_NAME = 'AI Studio Projects Library';
+const APP_FOLDER_NAME = 'Project Manager Library';
 
-let tokenClient: google.accounts.oauth2.TokenClient | null = null;
 let gapiInitialized = false;
 let gisInitialized = false;
 let initPromise: Promise<void> | null = null;
+let signInPromiseCompleter: { resolve: (value: UserProfile | PromiseLike<UserProfile>) => void; reject: (reason?: any) => void; } | null = null;
 
-// --- Promise-based script loaders ---
-const loadGapiClient = (): Promise<void> => {
+/**
+ * Waits for the GAPI and GIS scripts to be loaded and attached to the window object.
+ */
+function waitForGoogleApis(): Promise<[typeof gapi, typeof google]> {
     return new Promise((resolve, reject) => {
-        const script = document.querySelector('script[src="https://apis.google.com/js/api.js"]') as HTMLScriptElement;
-        const onGapiLoad = () => {
-             gapi.load('client', async () => {
-                try {
-                    await gapi.client.init({
-                        discoveryDocs: [DISCOVERY_DOC],
-                    });
-                    gapiInitialized = true;
-                    resolve();
-                } catch (error) {
-                    reject(error);
+        const timeout = 10000; // 10 seconds
+        const interval = 100; // check every 100ms
+        let elapsedTime = 0;
+
+        const checkInterval = setInterval(() => {
+            if (window.gapi && window.google) {
+                clearInterval(checkInterval);
+                resolve([window.gapi, window.google]);
+            } else {
+                elapsedTime += interval;
+                if (elapsedTime >= timeout) {
+                    clearInterval(checkInterval);
+                    reject(new Error("Failed to load Google API scripts. Check ad-blockers or network issues."));
                 }
-            });
-        };
-        if (window.gapi && window.gapi.load) {
-            onGapiLoad();
-        } else {
-            script.onload = onGapiLoad;
-            script.onerror = reject;
-        }
-    });
-};
-
-const loadGisClient = (): Promise<void> => {
-    return new Promise((resolve, reject) => {
-        const script = document.querySelector('script[src="https://accounts.google.com/gsi/client"]') as HTMLScriptElement;
-        const onGisLoad = () => {
-            try {
-                tokenClient = google.accounts.oauth2.initTokenClient({
-                    client_id: CLIENT_ID,
-                    scope: SCOPES,
-                    callback: () => {}, // Callback is handled by the promise in signIn
-                });
-                gisInitialized = true;
-                resolve();
-            } catch (error) {
-                reject(error);
             }
-        };
-         if (window.google && window.google.accounts) {
-            onGisLoad();
-        } else {
-            script.onload = onGisLoad;
-            script.onerror = reject;
-        }
+        }, interval);
     });
-};
+}
 
 
-// --- GAPI/GIS Initialization ---
 export function initializeGoogleClients(): Promise<void> {
-    if (initPromise) {
-        return initPromise;
-    }
-    if (gapiInitialized && gisInitialized) {
-        return Promise.resolve();
-    }
-    if (!CLIENT_ID) {
-        return Promise.reject(new Error("CLIENT_ID is missing."));
-    }
-    
-    initPromise = Promise.all([loadGapiClient(), loadGisClient()])
-        .then(() => {
-            // Success, do nothing.
-        })
-        .catch((error) => {
-            initPromise = null; // Allow retry on failure
-            throw error; // Re-throw to be caught by the caller
-        });
+    if (initPromise) return initPromise;
+
+    initPromise = (async () => {
+        try {
+            const [gapi, google] = await waitForGoogleApis();
+
+            // GAPI is available, now load the 'client' library within it.
+            await new Promise<void>((resolve, reject) => {
+                gapi.load('client', {
+                    callback: resolve,
+                    onerror: reject,
+                    timeout: 5000,
+                    ontimeout: () => reject('gapi.client.load timeout'),
+                });
+            });
+
+            // GAPI client is loaded, now initialize it.
+            await gapi.client.init({ discoveryDocs: [DISCOVERY_DOC] });
+            gapiInitialized = true;
+
+            // GIS is available, initialize the token client.
+            window.tokenClient = google.accounts.oauth2.initTokenClient({
+                client_id: CLIENT_ID,
+                scope: SCOPES,
+                callback: async (tokenResponse: any) => { // Using any to handle error property
+                    if (!signInPromiseCompleter) return;
+                    
+                    const { resolve: completeSignIn, reject: failSignIn } = signInPromiseCompleter;
+                    signInPromiseCompleter = null; // Consume the completer
+
+                    if (tokenResponse.error) {
+                        return failSignIn(new Error(`Authentication failed: ${tokenResponse.error_description || tokenResponse.error}`));
+                    }
         
+                    gapi.client.setToken(tokenResponse);
+                    try {
+                        const profileResponse = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                             headers: { 'Authorization': `Bearer ${tokenResponse.access_token}` }
+                        });
+                        if (!profileResponse.ok) throw new Error('Failed to fetch user profile.');
+                        
+                        const profile = await profileResponse.json();
+                        completeSignIn({
+                            id: profile.sub,
+                            name: profile.name,
+                            email: profile.email,
+                            picture: profile.picture,
+                        });
+                    } catch (error) {
+                        failSignIn(error);
+                    }
+                },
+            });
+            gisInitialized = true;
+
+        } catch (error) {
+            initPromise = null; 
+            console.error("Error during Google client initialization:", error);
+            throw error;
+        }
+    })();
+    
     return initPromise;
 }
 
-// --- Authentication ---
 export function signIn(): Promise<UserProfile> {
     return new Promise((resolve, reject) => {
-        if (!tokenClient || !gapiInitialized) {
-            return reject(new Error("Google services are not initialized. Please ensure the Client ID is correct and you have an internet connection."));
+        if (!gapiInitialized || !gisInitialized) {
+            return reject(new Error("Google services are not initialized."));
+        }
+        
+        if (signInPromiseCompleter) {
+            return reject(new Error("A sign-in process is already in progress."));
         }
 
-        tokenClient.callback = async (tokenResponse) => {
-            // The GIS library can return an error object to the token callback.
-            // We need to check for this possibility by casting and checking for an 'error' property.
-            const errorResponse = tokenResponse as unknown as { error?: string, error_description?: string };
-            if (errorResponse.error) {
-                console.error('Google Auth Error:', errorResponse.error_description || errorResponse.error);
-                reject(new Error(`Authentication failed: ${errorResponse.error_description || errorResponse.error}`));
-                return;
-            }
-
-            if (tokenResponse && tokenResponse.access_token) {
-                gapi.client.setToken(tokenResponse);
-                try {
-                    const profileResponse = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                         headers: { 'Authorization': `Bearer ${tokenResponse.access_token}` }
-                    });
-                    if (!profileResponse.ok) {
-                        const errorText = await profileResponse.text();
-                        gapi.client.setToken(null); // Clear invalid token
-                        throw new Error(`Failed to fetch user profile: ${profileResponse.statusText} - ${errorText}`);
-                    }
-                    const profile = await profileResponse.json();
-                    
-                    resolve({
-                        id: profile.sub,
-                        name: profile.name,
-                        email: profile.email,
-                        picture: profile.picture,
-                    });
-                } catch (error) {
-                    reject(error);
-                }
-            } else {
-                reject(new Error("Authentication failed: No access token received. The user may have closed the popup."));
-            }
-        };
-
-        // By removing 'prompt: consent', we allow Google to handle the UX.
-        // It will only show the consent screen if the user hasn't granted permissions before,
-        // or if permissions have been revoked. This is the standard and recommended flow,
-        // which may also allow GIS to use a non-popup flow for returning users, avoiding the storagerelay issue.
-        tokenClient.requestAccessToken();
+        signInPromiseCompleter = { resolve, reject };
+        
+        // Check if there is already a token, if not request one.
+        if (gapi.client.getToken() === null) {
+            window.tokenClient.requestAccessToken({ prompt: 'consent' });
+        } else {
+            // If token exists, we can proceed directly to fetching profile
+            // This is an edge case, usually the app logic handles this state
+             window.tokenClient.requestAccessToken({ prompt: '' });
+        }
     });
 }
 
-
 export function signOut() {
     const token = gapi.client.getToken();
-    if (token && token.access_token) {
+    if (token) {
         google.accounts.oauth2.revoke(token.access_token, () => {
             gapi.client.setToken(null);
         });
-    } else {
-        gapi.client.setToken(null);
     }
 }
 
-// --- Drive API Helpers ---
 async function checkAuth(): Promise<void> {
     if (!gapi.client.getToken()) {
-        throw new Error("User is not authenticated. Cannot perform Drive operation.");
+        throw new Error("User not authenticated.");
     }
 }
 
 async function createFolder(name: string, parentId?: string): Promise<string> {
-    const metadata: {name: string, mimeType: string, parents?: string[]} = {
+    const metadata: any = {
       name: name,
       mimeType: 'application/vnd.google-apps.folder',
     };
-    if (parentId) {
-      metadata.parents = [parentId];
-    }
+    if (parentId) metadata.parents = [parentId];
+    
     const response = await gapi.client.drive.files.create({
       resource: metadata,
       fields: 'id',
     });
-    if (!response.result.id) {
-        throw new Error("Folder creation failed: No ID returned.");
-    }
+
+    if (!response.result.id) throw new Error("Folder creation failed.");
     return response.result.id;
 }
 
@@ -250,43 +225,4 @@ export async function findOrCreateAppFolder(): Promise<string> {
     } else {
       return createFolder(APP_FOLDER_NAME);
     }
-}
-
-
-export async function uploadItem(item: FileSystemItem, parentDriveId: string): Promise<string> {
-    await checkAuth();
-
-    if (item.type === 'folder' || item.type === 'project') {
-        return createFolder(item.title, parentDriveId);
-    }
-
-    if (item.type === 'file' && item.content) {
-        const metadata = {
-            name: item.title,
-            parents: [parentDriveId],
-        };
-
-        const accessToken = gapi.client.getToken().access_token;
-        const form = new FormData();
-        form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-        form.append('file', item.content, item.title);
-
-        const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${accessToken}`,
-            },
-            body: form,
-        });
-
-        if (!res.ok) {
-            const errorBody = await res.text();
-            throw new Error(`File upload failed with status ${res.status}: ${errorBody}`);
-        }
-
-        const result = await res.json();
-        return result.id;
-    }
-
-    throw new Error("Cannot upload item: Invalid type or missing content.");
 }

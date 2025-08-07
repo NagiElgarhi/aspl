@@ -1,6 +1,7 @@
+
 {
-  "name": "AI Studio Projects Library",
-  "description": "A web application to visually and attractively display and manage your projects saved in Google AI Studio. This application uses mock data for demonstration purposes.",
+  "name": "Project Manager Library",
+  "description": "A web application to visually and attractively display and manage your projects. All your data is stored locally in your browser.",
   "requestFramePermissions": [],
   "prompt": ""
 }
