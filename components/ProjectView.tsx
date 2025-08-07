@@ -1,4 +1,5 @@
 
+
 import React, { useState, useCallback, useRef } from 'react';
 import type { FileSystemItem } from '../types';
 import FileCard from './FileCard';
@@ -10,9 +11,10 @@ interface ProjectViewProps {
   onFileUpload: (files: FileList, projectId: string) => Promise<void>;
   onFileRequestDelete: (fileId: string) => void;
   onFileDownload: (item: FileSystemItem) => void;
+  onProjectDownload: (projectId: string) => void;
 }
 
-const ProjectView: React.FC<ProjectViewProps> = ({ project, files, onBack, onFileUpload, onFileRequestDelete, onFileDownload }) => {
+const ProjectView: React.FC<ProjectViewProps> = ({ project, files, onBack, onFileUpload, onFileRequestDelete, onFileDownload, onProjectDownload }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -63,6 +65,9 @@ const ProjectView: React.FC<ProjectViewProps> = ({ project, files, onBack, onFil
                 </p>
             </div>
             <div className="flex gap-2 flex-shrink-0">
+                <button onClick={() => onProjectDownload(project.id)} disabled={isUploading} className="px-4 py-2 text-sm font-semibold text-white bg-violet-600/80 rounded-lg hover:bg-violet-700/80 disabled:bg-slate-500 transition-colors backdrop-blur-sm border border-violet-500/50">
+                    Download Project
+                </button>
                 <input type="file" multiple ref={fileInputRef} onChange={(e) => handleUpload(e.target.files)} className="hidden" />
                 <input type="file" {...{ webkitdirectory: "", directory: "" }} ref={folderInputRef} onChange={(e) => handleUpload(e.target.files)} className="hidden" />
                 <button onClick={() => folderInputRef.current?.click()} disabled={isUploading} className="px-4 py-2 text-sm font-semibold text-white bg-emerald-600/80 rounded-lg hover:bg-emerald-700/80 disabled:bg-slate-500 transition-colors backdrop-blur-sm border border-emerald-500/50">

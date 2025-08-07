@@ -1,5 +1,6 @@
 {
   "name": "AI Studio Projects Library",
   "description": "A web application to visually and attractively display and manage your projects saved in Google AI Studio. This application uses mock data for demonstration purposes.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "prompt": ""
 }

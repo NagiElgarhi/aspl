@@ -17,6 +17,15 @@ export interface FileSystemItem {
   content?: Blob;
   fileType?: string;
   size?: number;
+  // Sync properties
+  driveId?: string;
 }
 
-export type NewItemData = Omit<FileSystemItem, 'id' | 'parentId' | 'children' | 'content' | 'fileType' | 'size'>;
+export type NewItemData = Omit<FileSystemItem, 'id' | 'parentId' | 'children' | 'content' | 'fileType' | 'size' | 'driveId'>;
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  email: string;
+  picture: string;
+}

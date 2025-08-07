@@ -1,4 +1,5 @@
 
+
 import React, { useState } from 'react';
 import type { FileSystemItem } from '../types';
 import { ICONS } from '../constants';
@@ -10,9 +11,10 @@ interface FolderCardProps {
   onOpenProject: (projectId: string) => void;
   onRequestDelete: (id: string) => void;
   onDrop: (draggedId: string, targetId: string) => void;
+  onRequestDownload: (id: string) => void;
 }
 
-const FolderCard: React.FC<FolderCardProps> = ({ item, allItems, onNavigate, onOpenProject, onRequestDelete, onDrop }) => {
+const FolderCard: React.FC<FolderCardProps> = ({ item, allItems, onNavigate, onOpenProject, onRequestDelete, onDrop, onRequestDownload }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [justDropped, setJustDropped] = useState(false);
   const [isHovering, setIsHovering] = useState(false);
@@ -59,6 +61,11 @@ const FolderCard: React.FC<FolderCardProps> = ({ item, allItems, onNavigate, onO
   const handleDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
     onRequestDelete(item.id);
+  };
+  
+  const handleDownload = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onRequestDownload(item.id);
   };
 
   const handleDragStart = (e: React.DragEvent) => {
@@ -150,15 +157,36 @@ const FolderCard: React.FC<FolderCardProps> = ({ item, allItems, onNavigate, onO
         </div>
       )}
 
-      <button
-        onClick={handleDelete}
-        className="absolute top-3 right-3 w-8 h-8 rounded-full bg-slate-800/70 text-slate-400 flex items-center justify-center transition-all duration-300 hover:bg-red-500/80 hover:text-white focus:outline-none focus:ring-2 focus:ring-red-500 z-10"
-        aria-label={`Delete ${item.title}`}
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-        </svg>
-      </button>
+      {item.driveId && (
+          <div className="absolute top-3 left-3" title="Synced with Google Drive">
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-green-400" viewBox="0 0 20 20" fill="currentColor">
+                <path fillRule="evenodd" d="M15.511 7.72a1 1 0 011.056.09l3 3a1 1 0 01-1.554 1.268l-2.22-2.22-1.334 1.026a1 1 0 01-1.226-1.584l2.278-1.75zM4.72 9.444a1 1 0 011.584-1.226l1.026 1.334-2.22-2.22a1 1 0 011.268-1.554l3 3a1 1 0 01.09 1.056L8.13 13.82l-2.01-2.01a1 1 0 011.414-1.414l.6.6 2.01 2.01-3.21 4.172a1 1 0 01-1.584 1.226L2.09 15.13a1 1 0 01-.09-1.056l2.72-6.63z" clipRule="evenodd" />
+                <path d="M10 3a7 7 0 100 14 7 7 0 000-14zM2 10a8 8 0 1116 0 8 8 0 01-16 0z" />
+              </svg>
+          </div>
+      )}
+
+
+      <div className="absolute top-3 right-3 flex gap-2">
+        <button
+          onClick={handleDownload}
+          className="w-8 h-8 rounded-full bg-slate-800/70 text-slate-400 flex items-center justify-center transition-all duration-300 hover:bg-sky-500/80 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-500 z-10"
+          aria-label={`Download ${item.title}`}
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+          </svg>
+        </button>
+        <button
+          onClick={handleDelete}
+          className="w-8 h-8 rounded-full bg-slate-800/70 text-slate-400 flex items-center justify-center transition-all duration-300 hover:bg-red-500/80 hover:text-white focus:outline-none focus:ring-2 focus:ring-red-500 z-10"
+          aria-label={`Delete ${item.title}`}
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+        </button>
+      </div>
 
       <div className="flex flex-col h-full pointer-events-none">
         <div className={`w-12 h-12 ${iconColor}`}>

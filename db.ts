@@ -1,11 +1,14 @@
 import { INITIAL_ITEMS } from './constants';
 import type { FileSystemItem } from './types';
 
-const DB_NAME = 'aiProjectExplorerDB';
+const BASE_DB_NAME = 'aiProjectExplorerDB';
 const STORE_NAME = 'fileSystemItems';
 const DB_VERSION = 1;
 
-let db: IDBDatabase;
+let db: IDBDatabase | null = null;
+let currentDbName: string | null = null;
+
+const getDbName = (userId: string) => `${BASE_DB_NAME}_${userId}`;
 
 // Helper to promisify IDBRequest
 function promisifyRequest<T>(request: IDBRequest<T>): Promise<T> {
@@ -15,11 +18,30 @@ function promisifyRequest<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-export const initDB = (): Promise<IDBDatabase> => {
-  return new Promise((resolve, reject) => {
-    if (db) return resolve(db);
+export const closeDB = () => {
+    if (db) {
+        db.close();
+        db = null;
+        currentDbName = null;
+    }
+};
 
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
+export const initDB = (userId: string): Promise<IDBDatabase> => {
+  return new Promise((resolve, reject) => {
+    const dbName = getDbName(userId);
+
+    // If DB is already open for the correct user, resolve it.
+    if (db && currentDbName === dbName) {
+        return resolve(db);
+    }
+    
+    // If a different DB is open, close it first.
+    if (db) {
+        closeDB();
+    }
+    
+    currentDbName = dbName;
+    const request = indexedDB.open(dbName, DB_VERSION);
 
     request.onerror = (event) => {
       console.error('Database error:', request.error);
@@ -42,15 +64,15 @@ export const initDB = (): Promise<IDBDatabase> => {
       countRequest.onsuccess = () => {
         if (countRequest.result === 0) {
           // Populate with initial data if empty
-          const writeTransaction = db.transaction(STORE_NAME, 'readwrite');
+          const writeTransaction = db!.transaction(STORE_NAME, 'readwrite');
           const writeStore = writeTransaction.objectStore(STORE_NAME);
           Object.values(INITIAL_ITEMS).forEach(item => {
             writeStore.put(item);
           });
-          writeTransaction.oncomplete = () => resolve(db);
+          writeTransaction.oncomplete = () => resolve(db!);
           writeTransaction.onerror = () => reject('Error populating database');
         } else {
-          resolve(db);
+          resolve(db!);
         }
       };
       countRequest.onerror = () => reject('Error counting items in database');
@@ -58,9 +80,11 @@ export const initDB = (): Promise<IDBDatabase> => {
   });
 };
 
-export const getAllItems = async (): Promise<Record<string, FileSystemItem>> => {
-  if (!db) await initDB();
-  const transaction = db.transaction(STORE_NAME, 'readonly');
+export const getAllItems = async (userId: string): Promise<Record<string, FileSystemItem>> => {
+  if (!db || currentDbName !== getDbName(userId)) {
+      await initDB(userId);
+  }
+  const transaction = db!.transaction(STORE_NAME, 'readonly');
   const store = transaction.objectStore(STORE_NAME);
   const allRecords = await promisifyRequest(store.getAll());
   
@@ -71,16 +95,16 @@ export const getAllItems = async (): Promise<Record<string, FileSystemItem>> => 
   return itemsRecord;
 };
 
-export const updateItems = (itemsToUpdate: FileSystemItem[]): Promise<void> => {
+export const updateItems = (itemsToUpdate: FileSystemItem[], userId: string): Promise<void> => {
     return new Promise(async (resolve, reject) => {
-        if (!db) {
+        if (!db || currentDbName !== getDbName(userId)) {
             try {
-                await initDB();
+                await initDB(userId);
             } catch (error) {
                 return reject(error);
             }
         }
-        const transaction = db.transaction(STORE_NAME, 'readwrite');
+        const transaction = db!.transaction(STORE_NAME, 'readwrite');
         transaction.oncomplete = () => resolve();
         transaction.onerror = () => reject(transaction.error);
 
@@ -91,16 +115,16 @@ export const updateItems = (itemsToUpdate: FileSystemItem[]): Promise<void> => {
     });
 };
 
-export const deleteItems = (itemIds: string[]): Promise<void> => {
+export const deleteItems = (itemIds: string[], userId: string): Promise<void> => {
     return new Promise(async (resolve, reject) => {
-        if (!db) {
+        if (!db || currentDbName !== getDbName(userId)) {
             try {
-                await initDB();
+                await initDB(userId);
             } catch (error) {
                 return reject(error);
             }
         }
-        const transaction = db.transaction(STORE_NAME, 'readwrite');
+        const transaction = db!.transaction(STORE_NAME, 'readwrite');
         transaction.oncomplete = () => resolve();
         transaction.onerror = () => reject(transaction.error);
 
